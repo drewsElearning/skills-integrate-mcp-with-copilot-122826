@@ -2,7 +2,121 @@ document.addEventListener("DOMContentLoaded", () => {
   const activitiesList = document.getElementById("activities-list");
   const activitySelect = document.getElementById("activity");
   const signupForm = document.getElementById("signup-form");
+  const signupContainer = document.getElementById("signup-container");
   const messageDiv = document.getElementById("message");
+  const adminButton = document.getElementById("admin-button");
+  const logoutButton = document.getElementById("logout-button");
+  const loginModal = document.getElementById("login-modal");
+  const loginForm = document.getElementById("login-form");
+  const loginMessage = document.getElementById("login-message");
+  const closeLogin = document.getElementById("close-login");
+  let isAdmin = false;
+
+  function getSessionToken() {
+    return sessionStorage.getItem("adminSessionToken");
+  }
+
+  function adminHeaders() {
+    const token = getSessionToken();
+    return token ? { "X-Session-Token": token } : {};
+  }
+
+  function showLoginMessage(text, type = "error") {
+    loginMessage.textContent = text;
+    loginMessage.className = `message ${type}`;
+  }
+
+  function setAdminState(authenticated, username = "") {
+    isAdmin = authenticated;
+    signupContainer.classList.toggle("hidden", !isAdmin);
+    logoutButton.classList.toggle("hidden", !isAdmin);
+    adminButton.classList.toggle("hidden", isAdmin);
+    if (isAdmin) {
+      adminButton.setAttribute("aria-label", `Logged in as ${username}`);
+    }
+    fetchActivities();
+  }
+
+  async function checkSession() {
+    const token = getSessionToken();
+    if (!token) {
+      setAdminState(false);
+      return;
+    }
+
+    try {
+      const response = await fetch("/session", {
+        headers: adminHeaders(),
+      });
+      const session = await response.json();
+      if (response.ok && session.authenticated) {
+        setAdminState(true, session.username);
+      } else {
+        sessionStorage.removeItem("adminSessionToken");
+        setAdminState(false);
+      }
+    } catch (error) {
+      sessionStorage.removeItem("adminSessionToken");
+      setAdminState(false);
+    }
+  }
+
+  adminButton.addEventListener("click", () => {
+    loginModal.classList.remove("hidden");
+    document.getElementById("username").focus();
+  });
+
+  closeLogin.addEventListener("click", () => {
+    loginModal.classList.add("hidden");
+    loginMessage.className = "message hidden";
+  });
+
+  loginModal.addEventListener("click", (event) => {
+    if (event.target === loginModal) {
+      loginModal.classList.add("hidden");
+      loginMessage.className = "message hidden";
+    }
+  });
+
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const username = document.getElementById("username").value;
+    const password = document.getElementById("password").value;
+
+    try {
+      const response = await fetch("/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        showLoginMessage(result.detail || "Login failed");
+        return;
+      }
+
+      sessionStorage.setItem("adminSessionToken", result.token);
+      loginForm.reset();
+      loginModal.classList.add("hidden");
+      loginMessage.className = "message hidden";
+      setAdminState(true, result.username);
+    } catch (error) {
+      showLoginMessage("Unable to connect. Please try again.");
+    }
+  });
+
+  logoutButton.addEventListener("click", async () => {
+    try {
+      await fetch("/logout", {
+        method: "POST",
+        headers: adminHeaders(),
+      });
+    } finally {
+      sessionStorage.removeItem("adminSessionToken");
+      setAdminState(false);
+    }
+  });
 
   // Function to fetch activities from API
   async function fetchActivities() {
@@ -12,6 +126,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // Clear loading message
       activitiesList.innerHTML = "";
+      activitySelect.innerHTML =
+        '<option value="">-- Select an activity --</option>';
 
       // Populate activities list
       Object.entries(activities).forEach(([name, details]) => {
@@ -30,7 +146,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 ${details.participants
                   .map(
                     (email) =>
-                      `<li><span class="participant-email">${email}</span><button class="delete-btn" data-activity="${name}" data-email="${email}">❌</button></li>`
+                      `<li><span class="participant-email">${email}</span>${
+                        isAdmin
+                          ? `<button class="delete-btn" data-activity="${name}" data-email="${email}" aria-label="Remove ${email}">❌</button>`
+                          : ""
+                      }</li>`
                   )
                   .join("")}
               </ul>
@@ -80,6 +200,7 @@ document.addEventListener("DOMContentLoaded", () => {
         )}/unregister?email=${encodeURIComponent(email)}`,
         {
           method: "DELETE",
+          headers: adminHeaders(),
         }
       );
 
@@ -124,6 +245,7 @@ document.addEventListener("DOMContentLoaded", () => {
         )}/signup?email=${encodeURIComponent(email)}`,
         {
           method: "POST",
+          headers: adminHeaders(),
         }
       );
 
@@ -156,5 +278,5 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // Initialize app
-  fetchActivities();
+  checkSession();
 });
